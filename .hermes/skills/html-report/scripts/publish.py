@@ -23,6 +23,36 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 CONFIG_PATH = SKILL_DIR / "config.json"
 
+CHARSET_PATH = SCRIPT_DIR / "simplified_chars.txt"
+
+# 中國用語（硬規則：報告全文台灣用語）
+MAINLAND_TERMS = (
+    "視頻", "軟件", "項目", "代碼", "賬號", "質量", "服務器", "硬盤", "內存", "默認", "分辨率",
+    "打印", "數據庫", "用戶名", "登錄", "博客", "公眾號", "短視頻", "芯片", "帶寬", "文件夾",
+    "信息", "網絡", "優化", "反饋", "搜索", "點擊", "移動端", "直播間", "人工智能",
+)
+
+
+def _check_wording(text: str) -> list[str]:
+    """簡體字與中國用語檢查。回傳問題清單，空清單代表通過。
+
+    字表 simplified_chars.txt 由 OpenCC s2t 反推，已排除簡繁同形字（台、后、里、干、面…）。
+    """
+    problems: list[str] = []
+    if not CHARSET_PATH.exists():
+        problems.append(f"找不到簡體字清單 {CHARSET_PATH}")
+    else:
+        charset = set(CHARSET_PATH.read_text(encoding="utf-8").splitlines()[0].strip())
+        hits = {c: text.count(c) for c in charset if c in text}
+        if hits:
+            worst = sorted(hits.items(), key=lambda kv: -kv[1])[:12]
+            sample = "、".join(f"{c}×{n}" for c, n in worst)
+            problems.append(f"簡體字 {sum(hits.values())} 個（{len(hits)} 種）：{sample}")
+    found_terms = [t for t in dict.fromkeys(MAINLAND_TERMS) if t in text]
+    if found_terms:
+        problems.append("中國用語：" + "、".join(found_terms))
+    return problems
+
 
 def main() -> int:
     args = _parse_args()
@@ -36,6 +66,16 @@ def main() -> int:
     filename = html_path.name
 
     report_date = _date_from_filename(filename)
+
+    issues = _check_wording(html_path.read_text(encoding="utf-8", errors="ignore"))
+    if issues:
+        print("ERROR: 報告不是全繁體中文，未發布：", file=sys.stderr)
+        for item in issues:
+            print(f"  - {item}", file=sys.stderr)
+        if not args.draft:
+            return 1
+        print("WARN: --draft 模式只更新 manifest，繼續執行。", file=sys.stderr)
+
     _update_manifest(repo_path / reports_dir / "manifest.json", filename, args.title, report_date, args.description)
 
     if args.draft:
